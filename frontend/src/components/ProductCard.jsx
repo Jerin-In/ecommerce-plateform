@@ -14,11 +14,11 @@ function ProductCard({product, onAddToCart}){
                 </span>
                 <h3>{product.name}</h3>
                 <span className="rating">
-                    * {product.rating}
+                    ★ {product.rating}
                 </span>
-                <div className="proce-low">
-                    <strong> {product.price.toLocaleString("en-IN")} </strong>
-                    <del>{product.oldPrice.toLocaleString("en-IN")}</del>
+                <div className="price-row">
+                    <strong>₹{product.price.toLocaleString("en-IN")}</strong>
+                    <del>₹{product.oldPrice.toLocaleString("en-IN")}</del>
                 </div>
                 <button className="add-button" onClick={()=>onAddToCart(product)}>
                     + ADD TO CART

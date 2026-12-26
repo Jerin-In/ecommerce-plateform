@@ -8,3 +8,5 @@ const  products = [
   {id: 7, name: "Gaming Controller", category: "Electronics", price: 2199, oldPrice: 2999, image: "https://images.unsplash.com/photo-1592840496694-26d035b52b48?w=600", rating: 4.8},
   {id: 8, name: "Skincare Set", category: "Beauty", price: 1299, oldPrice: 1799, image: "https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?w=600", rating: 4.5},
 ];
+
+export default products;
