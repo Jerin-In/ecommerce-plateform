@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { apiRequest } from "../utils/api";
 import {
   detectCardBrand,
   generateId,
@@ -34,11 +35,17 @@ export function PaymentProvider({ children }) {
     return Array.isArray(saved) ? saved : [];
   });
 
+  const [backendStatus, setBackendStatus] = useState({
+    online: false,
+    engine: "local",
+    phpVersion: "",
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(walletBalance));
     } catch {
-      // Ignore storage quota errors in restricted browsing modes
+      // Ignore storage quota errors
     }
   }, [walletBalance]);
 
@@ -46,16 +53,62 @@ export function PaymentProvider({ children }) {
     try {
       localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
     } catch {
-      // Ignore storage quota errors in restricted browsing modes
+      // Ignore storage quota errors
     }
   }, [orders]);
 
+  // Hydrate wallet & orders from PHP REST API on startup
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      apiRequest("/health"),
+      apiRequest("/wallet"),
+      apiRequest("/orders"),
+    ]).then(([healthRes, walletRes, ordersRes]) => {
+      if (!active) return;
+
+      if (healthRes.ok && healthRes.data?.ok) {
+        setBackendStatus({
+          online: true,
+          engine: healthRes.data.database || "sqlite",
+          phpVersion: healthRes.data.phpVersion || "",
+        });
+      }
+
+      if (walletRes.ok && typeof walletRes.data?.balance === "number") {
+        setWalletBalance(walletRes.data.balance);
+      }
+
+      if (ordersRes.ok && Array.isArray(ordersRes.data?.orders)) {
+        setOrders(ordersRes.data.orders);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function addTestFunds(amount = 10000) {
     setWalletBalance((prev) => prev + amount);
+    apiRequest("/wallet/topup", {
+      method: "POST",
+      body: JSON.stringify({ amount }),
+    }).then((res) => {
+      if (res.ok && typeof res.data?.balance === "number") {
+        setWalletBalance(res.data.balance);
+      }
+    });
   }
 
   function resetWallet() {
     setWalletBalance(DEFAULT_WALLET_BALANCE);
+    apiRequest("/wallet/reset", { method: "POST" }).then((res) => {
+      if (res.ok && typeof res.data?.balance === "number") {
+        setWalletBalance(res.data.balance);
+      }
+    });
   }
 
   async function processPayment({
@@ -65,9 +118,37 @@ export function PaymentProvider({ children }) {
     subtotal,
     shipping,
     total,
+    discount = 0,
+    couponCode = null,
+    deliveryLocation = null,
   }) {
-    // Simulate realistic gateway network latency (local only — no real API call)
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // Primary path: PHP backend transactional checkout
+    const apiRes = await apiRequest("/orders/checkout", {
+      method: "POST",
+      body: JSON.stringify({
+        method,
+        details,
+        items,
+        couponCode,
+        deliveryLocation,
+      }),
+    });
+
+    if (!apiRes.networkError && apiRes.data?.order) {
+      setBackendStatus((prev) => ({ ...prev, online: true }));
+      if (typeof apiRes.data.walletBalance === "number") {
+        setWalletBalance(apiRes.data.walletBalance);
+      }
+      setOrders((prev) => [apiRes.data.order, ...prev]);
+      return {
+        success: Boolean(apiRes.data.success),
+        error: apiRes.data.error || "",
+        order: apiRes.data.order,
+      };
+    }
+
+    // Fallback when PHP server is offline
+    await new Promise((resolve) => setTimeout(resolve, 900));
 
     let paymentStatus = "PAID";
     let paymentLabel = "";
@@ -100,7 +181,6 @@ export function PaymentProvider({ children }) {
       } else {
         const brand = detectCardBrand(digits);
         const last4 = digits.slice(-4);
-        // Never persist full card number or CVV — only brand + last 4 digits
         paymentLabel = `${brand} •••• ${last4}`;
       }
     } else if (method === "cod") {
@@ -110,62 +190,49 @@ export function PaymentProvider({ children }) {
       failureReason = "Unsupported payment method.";
     }
 
-    const orderId = generateId("MH");
-    const transactionId = generateId("pay_test");
-    const createdAt = new Date().toISOString();
-
-    if (failureReason) {
-      const failedOrder = {
-        id: orderId,
-        transactionId,
-        createdAt,
-        status: "FAILED",
-        method,
-        paymentLabel: method.toUpperCase(),
-        failureReason,
-        items: items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          price: item.price,
-          quantity: item.quantity,
-          image: item.image,
-        })),
-        subtotal,
-        shipping,
-        total,
-        isTestMode: true,
-      };
-      setOrders((prev) => [failedOrder, ...prev]);
-      return { success: false, error: failureReason, order: failedOrder };
-    }
-
     const order = {
-      id: orderId,
-      transactionId,
-      createdAt,
-      status: paymentStatus,
+      id: generateId("MH"),
+      transactionId: generateId("pay_test"),
+      createdAt: new Date().toISOString(),
+      status: failureReason ? "FAILED" : paymentStatus,
       method,
-      paymentLabel,
+      paymentLabel: failureReason ? method.toUpperCase() : paymentLabel,
+      failureReason: failureReason || null,
       items: items.map((item) => ({
         id: item.id,
         name: item.name,
+        variant: item.variant || null,
         price: item.price,
         quantity: item.quantity,
         image: item.image,
       })),
       subtotal,
       shipping,
+      discount,
+      couponCode,
       total,
+      deliveryLocation,
       isTestMode: true,
     };
 
     setOrders((prev) => [order, ...prev]);
-    return { success: true, order };
+    return {
+      success: !failureReason,
+      error: failureReason,
+      order,
+    };
   }
 
   function refundOrder(orderId) {
     const target = orders.find((o) => o.id === orderId);
-    if (!target || target.status !== "PAID") return;
+    const refundableStatuses = [
+      "PAID",
+      "PROCESSING",
+      "SHIPPED",
+      "OUT_FOR_DELIVERY",
+      "DELIVERED",
+    ];
+    if (!target || !refundableStatuses.includes(target.status)) return;
 
     setOrders((prev) =>
       prev.map((order) =>
@@ -179,7 +246,47 @@ export function PaymentProvider({ children }) {
           : order
       )
     );
-    setWalletBalance((prev) => prev + target.total);
+    if (target.method !== "cod") {
+      setWalletBalance((prev) => prev + target.total);
+    }
+
+    apiRequest(`/orders/${encodeURIComponent(orderId)}/refund`, {
+      method: "POST",
+    }).then((res) => {
+      if (res.ok && res.data?.order) {
+        setOrders((prev) =>
+          prev.map((order) => (order.id === orderId ? res.data.order : order))
+        );
+        if (typeof res.data.walletBalance === "number") {
+          setWalletBalance(res.data.walletBalance);
+        }
+      }
+    });
+  }
+
+  function updateOrderStatus(orderId, nextStatus) {
+    setOrders((prev) =>
+      prev.map((order) =>
+        order.id === orderId
+          ? {
+              ...order,
+              status: nextStatus,
+              statusUpdatedAt: new Date().toISOString(),
+            }
+          : order
+      )
+    );
+
+    apiRequest(`/orders/${encodeURIComponent(orderId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: nextStatus }),
+    }).then((res) => {
+      if (res.ok && res.data?.order) {
+        setOrders((prev) =>
+          prev.map((order) => (order.id === orderId ? res.data.order : order))
+        );
+      }
+    });
   }
 
   return (
@@ -187,10 +294,12 @@ export function PaymentProvider({ children }) {
       value={{
         walletBalance,
         orders,
+        backendStatus,
         addTestFunds,
         resetWallet,
         processPayment,
         refundOrder,
+        updateOrderStatus,
       }}
     >
       {children}

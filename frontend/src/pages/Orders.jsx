@@ -1,4 +1,5 @@
 import { usePayment } from "../context/PaymentContext";
+import { getGoogleMapsLink } from "../utils/googleMaps";
 
 function formatOrderDate(isoString) {
   try {
@@ -75,10 +76,15 @@ function Orders({ onContinueShopping }) {
               </div>
 
               <div className="order-items-list">
-                {order.items.map((item) => (
-                  <div className="order-item-row" key={`${order.id}-${item.id}`}>
+                {order.items.map((item, idx) => (
+                  <div
+                    className="order-item-row"
+                    key={`${order.id}-${item.id}-${idx}`}
+                  >
                     <span>
-                      {item.name} × {item.quantity}
+                      {item.name}
+                      {item.variant ? ` (${item.variant})` : ""} ×{" "}
+                      {item.quantity}
                     </span>
                     <strong>
                       ₹{(item.price * item.quantity).toLocaleString("en-IN")}
@@ -86,6 +92,30 @@ function Orders({ onContinueShopping }) {
                   </div>
                 ))}
               </div>
+
+              {order.deliveryLocation && (
+                <p className="order-meta order-address-line">
+                  📍{" "}
+                  {[
+                    order.deliveryLocation.houseFlat,
+                    order.deliveryLocation.landmark,
+                    order.deliveryLocation.formattedAddress,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}{" "}
+                  <a
+                    href={getGoogleMapsLink(
+                      order.deliveryLocation.lat,
+                      order.deliveryLocation.lng
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="maps-link"
+                  >
+                    Google Maps ↗
+                  </a>
+                </p>
+              )}
 
               {order.failureReason && (
                 <p className="helper-text error">
@@ -101,8 +131,15 @@ function Orders({ onContinueShopping }) {
 
               <div className="order-card-bottom">
                 <div className="order-meta">
-                  Method: <strong>{order.paymentLabel}</strong> • Total:{" "}
-                  <strong>₹{order.total.toLocaleString("en-IN")}</strong>
+                  Method: <strong>{order.paymentLabel}</strong>
+                  {order.couponCode && (
+                    <>
+                      {" "}
+                      • Coupon: <strong>{order.couponCode}</strong> (-₹
+                      {(order.discount || 0).toLocaleString("en-IN")})
+                    </>
+                  )}{" "}
+                  • Total: <strong>₹{order.total.toLocaleString("en-IN")}</strong>
                 </div>
 
                 {order.status === "PAID" && (

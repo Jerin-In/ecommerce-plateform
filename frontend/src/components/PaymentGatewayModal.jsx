@@ -23,6 +23,9 @@ function PaymentGatewayModal({
   subtotal,
   shipping,
   total,
+  discount = 0,
+  couponCode = null,
+  deliveryLocation = null,
 }) {
   const { walletBalance, addTestFunds, processPayment } = usePayment();
   const [method, setMethod] = useState("wallet");
@@ -105,6 +108,9 @@ function PaymentGatewayModal({
       subtotal,
       shipping,
       total,
+      discount,
+      couponCode,
+      deliveryLocation,
     });
 
     setProcessing(false);

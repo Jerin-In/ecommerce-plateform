@@ -1,39 +1,66 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
+const CART_STORAGE_KEY = "markethub_cart";
 const CartContext = createContext();
 
-export function CartProvider({ children }) {
-  const [cart, setCart] = useState([]);
+function getCartKey(item) {
+  return item.cartKey || (item.variant ? `${item.id}__${item.variant}` : String(item.id));
+}
 
-  function addToCart(product) {
+function readCart() {
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function CartProvider({ children }) {
+  const [cart, setCart] = useState(readCart);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [cart]);
+
+  function addToCart(product, options = {}) {
+    const variant = options.variant ?? product.variants?.[0] ?? null;
+    const qtyToAdd = Math.max(1, Number(options.quantity) || 1);
+    const cartKey = variant ? `${product.id}__${variant}` : String(product.id);
+
     setCart((prevCart) => {
-      const existingItem = prevCart.find((item) => item.id === product.id);
+      const existingItem = prevCart.find((item) => getCartKey(item) === cartKey);
       if (existingItem) {
         return prevCart.map((item) =>
-          item.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
+          getCartKey(item) === cartKey
+            ? { ...item, quantity: item.quantity + qtyToAdd }
             : item
         );
       }
-      return [...prevCart, { ...product, quantity: 1 }];
+      return [...prevCart, { ...product, variant, cartKey, quantity: qtyToAdd }];
     });
   }
 
-  function increaseQuantity(productId) {
+  function increaseQuantity(keyOrId) {
     setCart((prevCart) =>
       prevCart.map((item) =>
-        item.id === productId
+        getCartKey(item) === String(keyOrId) || item.id === keyOrId
           ? { ...item, quantity: item.quantity + 1 }
           : item
       )
     );
   }
 
-  function decreaseQuantity(productId) {
+  function decreaseQuantity(keyOrId) {
     setCart((prevCart) =>
       prevCart
         .map((item) =>
-          item.id === productId
+          getCartKey(item) === String(keyOrId) || item.id === keyOrId
             ? { ...item, quantity: item.quantity - 1 }
             : item
         )
@@ -41,8 +68,12 @@ export function CartProvider({ children }) {
     );
   }
 
-  function removeProduct(productId) {
-    setCart((prevCart) => prevCart.filter((item) => item.id !== productId));
+  function removeProduct(keyOrId) {
+    setCart((prevCart) =>
+      prevCart.filter(
+        (item) => getCartKey(item) !== String(keyOrId) && item.id !== keyOrId
+      )
+    );
   }
 
   function clearCart() {
